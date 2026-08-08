@@ -1,0 +1,126 @@
+/*
+ * Copyright (c) 2021, Texas Instruments Incorporated
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * *  Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * *  Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * *  Neither the name of Texas Instruments Incorporated nor the names of
+ *    its contributors may be used to endorse or promote products derived
+ *    from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+ * THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+ * OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+ * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+ * OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
+ * EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+#include "board.h"
+
+u8 Flag_Stop = 0;
+
+//蓝牙通信配置了串口1(bound:9600)+DMA，用于防止编码器中断+定时中断过多导致接收的蓝牙数据丢失
+int main(void)
+{
+	int i=0;
+    SYSCFG_DL_init();
+
+	//Start the timer.
+	//If you check the "start timer" option in the configuration
+	//it will repeatedly loop without needing to be started.
+	DL_Timer_startCounter(PWM_0_INST);
+
+	NVIC_ClearPendingIRQ(ENCODERA_INT_IRQN);
+    NVIC_ClearPendingIRQ(ENCODERB_INT_IRQN);
+	NVIC_ClearPendingIRQ(UART_BT_INST_INT_IRQN);
+
+	NVIC_EnableIRQ(ENCODERA_INT_IRQN);
+    NVIC_EnableIRQ(ENCODERB_INT_IRQN);
+	NVIC_EnableIRQ(UART_BT_INST_INT_IRQN);
+
+	NVIC_ClearPendingIRQ(TIMER_0_INST_INT_IRQN);
+	NVIC_ClearPendingIRQ(TIMER_1_INST_INT_IRQN);
+	NVIC_EnableIRQ(TIMER_0_INST_INT_IRQN);
+	NVIC_EnableIRQ(TIMER_1_INST_INT_IRQN);
+
+	BT_DAMConfig();
+	OLED_Init();
+	
+    while (1) 
+    {
+		// Save the last deviation value
+		//printf("%d  %d\n\r",encoderA_cnt,encoderB_cnt);
+		sensortrack();
+		OLED_ShowInformation();
+		if(Key3_GetNum() == 1)
+		{
+			carmode++;
+			if(carmode > 2)
+			carmode = 1;
+		}
+
+		if(Key2_GetNum() == 1)
+		{
+			OLED_Clear();
+			DL_TimerG_startCounter(TIMER_0_INST);
+			DL_TimerG_startCounter(TIMER_1_INST);
+			while(1)
+			{
+				OLED_ShowInformation();
+				if(Destination() || Key3_GetNum() == 1)	//if check destination line
+				{
+					carmode = 3;
+					while(1)
+					{
+						Get_Velocity_From_Encoder(Get_Encoder_countA,Get_Encoder_countB);
+						OLED_ShowInformation();
+						if(MotorA.Current_Encoder == 0&&MotorB.Current_Encoder == 0)
+						DL_TimerG_stopCounter(TIMER_1_INST);
+					}
+				}
+			}
+		}
+    }
+}
+
+// 10ms timer interrupt
+void TIMER_0_INST_IRQHandler(void)
+{
+    if(DL_TimerA_getPendingInterrupt(TIMER_0_INST))
+    {
+        if(DL_TIMER_IIDX_ZERO)
+        {
+			switch (carmode)
+			{
+				case 1: CarMode1(); break;
+				case 2: CarMode2(); break;
+				case 3: CarMode3(); break;
+			}
+		}
+    }
+}
+
+// 100ms timer interrupt
+void TIMER_1_INST_IRQHandler(void)
+{
+	if(DL_TimerA_getPendingInterrupt(TIMER_1_INST))
+    {
+		BTBufferHandler();//处理接收到的蓝牙数据
+		APP_Show();
+		Timing = Timing + 0.1;
+	}
+}
